@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle inner circle badge -->
+    <path
+        android:fillColor="#1A6B7D"
+        android:pathData="M54,24a30,30 0,1 0,0 60a30,30 0,1 0,0 -60z" />
+    <!-- Top exchange arrow (right) -->
+    <path
+        android:pathData="M34,42 L68,42 M61,35 L69,42 L61,49"
+        android:strokeWidth="5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Bottom exchange arrow (left) -->
+    <path
+        android:pathData="M74,66 L40,66 M47,59 L39,66 L47,73"
+        android:strokeWidth="5"
+        android:strokeColor="#8DE4D0"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Center subtle coin ring -->
+    <path
+        android:pathData="M54,50a4,4 0,1 0,0 8a4,4 0,1 0,0 -8z"
+        android:fillColor="#FFFFFF" />
+</vector>
