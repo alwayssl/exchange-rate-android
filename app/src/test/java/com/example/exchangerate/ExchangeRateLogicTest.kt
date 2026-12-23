@@ -23,7 +23,12 @@ class ExchangeRateLogicTest {
             "KRW": 1337.544435,
             "JPY": 161.641948,
             "EUR": 0.934368,
-            "AUD": 1.538218
+            "AUD": 1.538218,
+            "GBP": 0.781844,
+            "CNY": 6.712404,
+            "THB": 34.071202,
+            "VND": 26071.876599,
+            "TWD": 33.103167
           }
         }
     """.trimIndent()
@@ -37,13 +42,28 @@ class ExchangeRateLogicTest {
             "AUD": 1.6458,
             "JPY": 172.84,
             "KRW": 1431.26,
-            "USD": 1.069
+            "USD": 1.069,
+            "GBP": 0.8367
+          }
+        }
+    """.trimIndent()
+
+    private val sampleHistoryJpyJson = """
+        {
+          "amount": 1.0,
+          "base": "JPY",
+          "start_date": "2026-09-23",
+          "end_date": "2026-12-22",
+          "rates": {
+            "2026-12-22": {"KRW": 8.2808},
+            "2026-09-23": {"KRW": 8.6459},
+            "2026-11-01": {"KRW": 8.4500}
           }
         }
     """.trimIndent()
 
     @Test
-    fun parseOpenErApiUsd_computesAccurateCrossRates() {
+    fun parseOpenErApiUsd_computesAccurateCrossRatesAndExtendedCurrencies() {
         val rates = ExchangeRateParser.parseOpenErApiUsd(
             jsonText = sampleOpenErJson,
             fetchedDate = "2026-12-23",
@@ -57,6 +77,9 @@ class ExchangeRateLogicTest {
         assertEquals(827.47, CurrencyCalculator.krwPerDisplayUnit(Currency.JPY, rates)!!, 0.02)
         assertEquals(1431.49, CurrencyCalculator.krwPerDisplayUnit(Currency.EUR, rates)!!, 0.05)
         assertEquals(869.54, CurrencyCalculator.krwPerDisplayUnit(Currency.AUD, rates)!!, 0.05)
+        assertEquals(1710.76, CurrencyCalculator.krwPerDisplayUnit(Currency.GBP, rates)!!, 0.1)
+        assertEquals(199.26, CurrencyCalculator.krwPerDisplayUnit(Currency.CNY, rates)!!, 0.1)
+        assertEquals(5.13, CurrencyCalculator.krwPerDisplayUnit(Currency.VND, rates)!!, 0.02)
     }
 
     @Test
@@ -73,6 +96,35 @@ class ExchangeRateLogicTest {
         assertEquals(1338.88, rates.rateFor(Currency.USD)!!, 0.05)
         assertEquals(828.08, CurrencyCalculator.krwPerDisplayUnit(Currency.JPY, rates)!!, 0.05)
         assertEquals(869.64, CurrencyCalculator.krwPerDisplayUnit(Currency.AUD, rates)!!, 0.05)
+        assertEquals(1710.60, CurrencyCalculator.krwPerDisplayUnit(Currency.GBP, rates)!!, 0.1)
+    }
+
+    @Test
+    fun parseHistoryJson_sortsChronologicallyScalesBaseUnitAndCaches() {
+        val history = ExchangeRateParser.parseHistoryJson(
+            jsonText = sampleHistoryJpyJson,
+            currency = Currency.JPY,
+            fetchedDate = "2026-12-23",
+        )
+
+        assertEquals(3, history.points.size)
+        assertEquals("2026-09-23", history.points.first().date)
+        assertEquals("2026-12-22", history.points.last().date)
+        // JPY baseUnit is 100
+        assertEquals(864.59, history.firstRate!!, 0.01)
+        assertEquals(828.08, history.lastRate!!, 0.01)
+        assertEquals(828.08, history.minRate!!, 0.01)
+        assertEquals(864.59, history.maxRate!!, 0.01)
+        assertEquals(-36.51, history.changeAmount!!, 0.02)
+        assertTrue(history.changePercent!! < 0.0)
+
+        val json = ExchangeRateParser.historyToCacheJson(history)
+        val restored = ExchangeRateParser.historyFromCacheJson(json)
+        assertNotNull(restored)
+        assertEquals(history.currency, restored!!.currency)
+        assertEquals(history.points.size, restored.points.size)
+        assertEquals(history.firstRate!!, restored.firstRate!!, 0.001)
+        assertEquals(history.lastRate!!, restored.lastRate!!, 0.001)
     }
 
     @Test
@@ -84,7 +136,7 @@ class ExchangeRateLogicTest {
             zoneId = ZoneOffset.UTC,
         )
 
-        Currency.entries.forEach { currency ->
+        listOf(Currency.USD, Currency.JPY, Currency.EUR, Currency.AUD, Currency.GBP, Currency.CNY).forEach { currency ->
             val original = if (currency == Currency.JPY) 10_000.0 else 250.0
             val krw = CurrencyCalculator.foreignToKrw(original, currency, rates)!!
             val back = CurrencyCalculator.krwToForeign(krw, currency, rates)!!
@@ -107,8 +159,8 @@ class ExchangeRateLogicTest {
         assertEquals(original.rateDate, restored!!.rateDate)
         assertEquals(original.fetchedDate, restored.fetchedDate)
         assertEquals(original.sourceName, restored.sourceName)
-        Currency.entries.forEach { currency ->
-            assertEquals(original.rateFor(currency)!!, restored.rateFor(currency)!!, 0.000001)
+        original.krwPerUnit.forEach { (currency, rate) ->
+            assertEquals(rate, restored.rateFor(currency)!!, 0.000001)
         }
     }
 
@@ -134,14 +186,14 @@ class ExchangeRateLogicTest {
             ExchangeRateParser.shouldRefresh(
                 olderRateDateFetchedToday,
                 today,
-                now + 30L * 60L * 1000L, // 30m ago
+                now + 30L * 60L * 1000L,
             )
         )
         assertTrue(
             ExchangeRateParser.shouldRefresh(
                 olderRateDateFetchedToday,
                 today,
-                now + 61L * 60L * 1000L, // > 1h ago
+                now + 61L * 60L * 1000L,
             )
         )
     }

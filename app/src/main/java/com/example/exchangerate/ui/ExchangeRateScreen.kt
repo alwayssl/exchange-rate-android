@@ -1,14 +1,18 @@
 package com.example.exchangerate.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -22,20 +26,29 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -46,6 +59,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -53,12 +67,16 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,6 +131,26 @@ fun ExchangeRateScreen(
         }
     }
 
+    if (state.showAddCurrencySheet) {
+        AddCurrencyBottomSheet(
+            selectedCurrencies = state.selectedCurrencies,
+            rates = state.rates,
+            onToggleCurrency = { currency ->
+                val wasSelected = currency in state.selectedCurrencies
+                if (wasSelected && state.selectedCurrencies.size <= 1) {
+                    scope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar("최소 1개 이상의 통화는 남아있어야 합니다")
+                    }
+                } else {
+                    viewModel.toggleCurrencyInList(currency)
+                }
+            },
+            onResetDefaults = viewModel::resetCurrenciesToDefault,
+            onDismiss = viewModel::dismissAddCurrencySheet,
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -143,6 +181,7 @@ fun ExchangeRateScreen(
 
                 ModeSegmentedToggle(
                     selectedMode = state.mode,
+                    countryCount = state.selectedCurrencies.size,
                     onModeSelected = viewModel::setMode,
                 )
 
@@ -167,6 +206,7 @@ fun ExchangeRateScreen(
                                 ForeignToKrwSection(
                                     state = state,
                                     onSelectCurrency = viewModel::selectCurrency,
+                                    onAddCurrencyClick = viewModel::openAddCurrencySheet,
                                     onInputChanged = viewModel::updateForeignInput,
                                     onClear = viewModel::clearCurrentInput,
                                     onQuickAmount = viewModel::setQuickForeignAmount,
@@ -182,6 +222,7 @@ fun ExchangeRateScreen(
                                     onClear = viewModel::clearCurrentInput,
                                     onQuickAmount = viewModel::setQuickKrwAmount,
                                     onCurrencyRowClick = viewModel::openForeignConversionFor,
+                                    onAddCurrencyClick = viewModel::openAddCurrencySheet,
                                     onCopyResult = copyWithFeedback,
                                 )
                             }
@@ -190,17 +231,28 @@ fun ExchangeRateScreen(
 
                     state.rates?.let { rates ->
                         TodayRatesTableCard(
+                            currencies = state.selectedCurrencies,
                             rates = rates,
                             selectedCurrency = if (state.mode == ConversionMode.FOREIGN_TO_KRW) {
                                 state.selectedCurrency
                             } else {
                                 null
                             },
-                            onCurrencyClick = { currency ->
-                                if (state.mode == ConversionMode.FOREIGN_TO_KRW) {
-                                    viewModel.selectCurrency(currency)
-                                } else {
-                                    viewModel.openForeignConversionFor(currency)
+                            expandedCurrency = state.expandedHistoryCurrency,
+                            historyByCurrency = state.historyByCurrency,
+                            canRemoveCurrency = state.selectedCurrencies.size > 1,
+                            onAddCurrencyClick = viewModel::openAddCurrencySheet,
+                            onRowClick = viewModel::toggleExpandedHistory,
+                            onRetryHistory = viewModel::retryHistory,
+                            onOpenCalculator = { currency ->
+                                viewModel.setMode(ConversionMode.FOREIGN_TO_KRW)
+                                viewModel.selectCurrency(currency)
+                            },
+                            onRemoveCurrency = { currency ->
+                                viewModel.toggleCurrencyInList(currency)
+                                scope.launch {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    snackbarHostState.showSnackbar("${currency.koreanName}이(가) 목록에서 제거되었습니다")
                                 }
                             },
                         )
@@ -236,11 +288,30 @@ private fun HeaderSection(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column {
-            Text(
-                text = "오늘의 환율",
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "오늘의 환율",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = "v0.2",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = "${state.formattedTodayKorean} · 실시간 기준 환율 계산기",
@@ -286,7 +357,6 @@ private fun RateStatusBanner(
     }
 
     val message: String = when {
-        error != null && rates != null -> error
         error != null -> error
         state.isLoading && rates == null -> "오늘(${state.formattedTodayKorean}) 환율을 불러오는 중입니다..."
         rates != null && state.isRatesForToday ->
@@ -363,6 +433,7 @@ private fun RateStatusBanner(
 @Composable
 private fun ModeSegmentedToggle(
     selectedMode: ConversionMode,
+    countryCount: Int,
     onModeSelected: (ConversionMode) -> Unit,
 ) {
     Surface(
@@ -383,7 +454,7 @@ private fun ModeSegmentedToggle(
                 modifier = Modifier.weight(1f),
             )
             ToggleSegment(
-                label = "한화 → 외화 (4개국)",
+                label = "한화 → 외화 (${countryCount}개국)",
                 selected = selectedMode == ConversionMode.KRW_TO_FOREIGN,
                 onClick = { onModeSelected(ConversionMode.KRW_TO_FOREIGN) },
                 modifier = Modifier.weight(1f),
@@ -431,6 +502,7 @@ private fun ToggleSegment(
 private fun ForeignToKrwSection(
     state: ExchangeRateUiState,
     onSelectCurrency: (Currency) -> Unit,
+    onAddCurrencyClick: () -> Unit,
     onInputChanged: (String) -> Unit,
     onClear: () -> Unit,
     onQuickAmount: (Int) -> Unit,
@@ -443,17 +515,23 @@ private fun ForeignToKrwSection(
     val unitRate = CurrencyCalculator.krwPerDisplayUnit(selected, rates) ?: 0.0
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 4 currency selector row
-        Row(
+        // Horizontally scrollable currency cards + trailing "+ 추가" button
+        LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Currency.entries.forEach { currency ->
+            items(state.selectedCurrencies, key = { it.code }) { currency ->
                 CurrencySelectorCard(
                     currency = currency,
                     selected = currency == selected,
                     onClick = { onSelectCurrency(currency) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.width(78.dp),
+                )
+            }
+            item(key = "add_currency") {
+                AddCurrencyCard(
+                    onClick = onAddCurrencyClick,
+                    modifier = Modifier.width(74.dp),
                 )
             }
         }
@@ -496,7 +574,11 @@ private fun ForeignToKrwSection(
                     }
 
                     Text(
-                        text = "${selected.baseUnitLabel} = ${CurrencyCalculator.formatUnitRate(unitRate)}",
+                        text = if (unitRate > 0.0) {
+                            "${selected.baseUnitLabel} = ${CurrencyCalculator.formatUnitRate(unitRate)}"
+                        } else {
+                            "환율 정보 없음"
+                        },
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontFeatureSettings = "tnum",
                         ),
@@ -506,9 +588,9 @@ private fun ForeignToKrwSection(
 
                 FormattedAmountField(
                     rawSanitized = state.foreignInput,
-                    prefix = selected.symbol,
+                    prefix = selected.symbol.trimEnd(),
                     suffix = selected.unitName,
-                    allowDecimal = selected != Currency.JPY,
+                    allowDecimal = selected.decimalDigits > 0,
                     onValueChange = onInputChanged,
                     onClear = onClear,
                 )
@@ -519,8 +601,8 @@ private fun ForeignToKrwSection(
                 ) {
                     selected.quickAmounts.forEach { preset ->
                         QuickPresetChip(
-                            label = if (selected == Currency.JPY) {
-                                "${CurrencyCalculator.formatKrwPlainNumber(preset.toDouble())}엔"
+                            label = if (selected.decimalDigits == 0) {
+                                "${CurrencyCalculator.formatKrwPlainNumber(preset.toDouble())}${selected.unitName}"
                             } else {
                                 "${selected.symbol}${CurrencyCalculator.formatKrwPlainNumber(preset.toDouble())}"
                             },
@@ -666,10 +748,12 @@ private fun KrwToForeignSection(
     onClear: () -> Unit,
     onQuickAmount: (Long) -> Unit,
     onCurrencyRowClick: (Currency) -> Unit,
+    onAddCurrencyClick: () -> Unit,
     onCopyResult: (String, String) -> Unit,
 ) {
     val rates = state.rates ?: return
     val convertedMap = state.convertedAllForeign
+    val currencies = state.selectedCurrencies
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // KRW Input Card
@@ -697,7 +781,7 @@ private fun KrwToForeignSection(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "금액을 넣으면 4개국 통화로 한 번에 계산됩니다",
+                            text = "금액을 넣으면 ${currencies.size}개국 통화로 한 번에 계산됩니다",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -734,7 +818,7 @@ private fun KrwToForeignSection(
             }
         }
 
-        // 4-currency results card
+        // All selected currencies results card
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -745,24 +829,27 @@ private fun KrwToForeignSection(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "계산 결과",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "항목 터치 시 반대 계산",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column {
+                        Text(
+                            text = "계산 결과",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "항목 터치 시 반대 계산",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    AddCountryPillButton(onClick = onAddCurrencyClick)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                Currency.entries.forEachIndexed { index, currency ->
+                currencies.forEachIndexed { index, currency ->
                     val amount = convertedMap[currency] ?: 0.0
                     val unitRate = CurrencyCalculator.krwPerDisplayUnit(currency, rates) ?: 0.0
                     val formattedForeign = CurrencyCalculator.formatForeign(amount, currency)
@@ -795,7 +882,11 @@ private fun KrwToForeignSection(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "${currency.baseUnitLabel} = ${CurrencyCalculator.formatUnitRate(unitRate)}",
+                                    text = if (unitRate > 0.0) {
+                                        "${currency.baseUnitLabel} = ${CurrencyCalculator.formatUnitRate(unitRate)}"
+                                    } else {
+                                        "환율 정보 없음"
+                                    },
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontFeatureSettings = "tnum",
                                     ),
@@ -840,7 +931,7 @@ private fun KrwToForeignSection(
                         }
                     }
 
-                    if (index < Currency.entries.lastIndex) {
+                    if (index < currencies.lastIndex) {
                         HorizontalDivider(
                             color = MaterialTheme.colorScheme.outlineVariant,
                             modifier = Modifier.padding(horizontal = 18.dp),
@@ -904,6 +995,89 @@ private fun CurrencySelectorCard(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddCurrencyCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(27.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "국가 추가",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = "추가",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                ),
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = "국가",
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddCountryPillButton(
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = "국가 추가",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
         }
     }
@@ -1015,13 +1189,13 @@ private fun QuickPresetChip(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 3.dp),
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontFeatureSettings = "tnum",
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -1032,9 +1206,17 @@ private fun QuickPresetChip(
 
 @Composable
 private fun TodayRatesTableCard(
+    currencies: List<Currency>,
     rates: ExchangeRates,
     selectedCurrency: Currency?,
-    onCurrencyClick: (Currency) -> Unit,
+    expandedCurrency: Currency?,
+    historyByCurrency: Map<Currency, HistoryUiState>,
+    canRemoveCurrency: Boolean,
+    onAddCurrencyClick: () -> Unit,
+    onRowClick: (Currency) -> Unit,
+    onRetryHistory: (Currency) -> Unit,
+    onOpenCalculator: (Currency) -> Unit,
+    onRemoveCurrency: (Currency) -> Unit,
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -1046,77 +1228,322 @@ private fun TodayRatesTableCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    .padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "오늘의 기준 환율",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = rates.formattedRateDateKorean(),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column {
+                    Text(
+                        text = "오늘의 기준 환율",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "${rates.formattedRateDateKorean()} · 국가를 눌러 3개월 그래프 보기",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFeatureSettings = "tnum",
+                            fontSize = 11.5.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                AddCountryPillButton(onClick = onAddCurrencyClick)
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            Currency.entries.forEachIndexed { index, currency ->
+            currencies.forEachIndexed { index, currency ->
                 val isSelected = currency == selectedCurrency
+                val isExpanded = currency == expandedCurrency
                 val unitRate = CurrencyCalculator.krwPerDisplayUnit(currency, rates) ?: 0.0
+                val chevronRotation by animateFloatAsState(
+                    targetValue = if (isExpanded) 180f else 0f,
+                    animationSpec = tween(durationMillis = 200),
+                    label = "chevron_${currency.code}",
+                )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                            } else {
-                                Color.Transparent
-                            }
-                        )
-                        .clickable { onCurrencyClick(currency) }
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                when {
+                                    isExpanded -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.16f)
+                                    else -> Color.Transparent
+                                }
+                            )
+                            .clickable { onRowClick(currency) }
+                            .padding(horizontal = 18.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(text = currency.flag, fontSize = 18.sp)
-                        Text(
-                            text = "${currency.koreanName} (${currency.baseUnitLabel})",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(text = currency.flag, fontSize = 19.sp)
+                            Column {
+                                Text(
+                                    text = currency.koreanName,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (isSelected || isExpanded) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "${currency.code} · ${currency.baseUnitLabel}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (unitRate > 0.0) {
+                                    CurrencyCalculator.formatUnitRate(unitRate)
+                                } else {
+                                    "-"
+                                },
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = if (isSelected || isExpanded) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (isExpanded) "그래프 접기" else "3개월 그래프 펼치기",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .rotate(chevronRotation),
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = expandVertically(animationSpec = tween(220)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(120)),
+                    ) {
+                        ExpandedHistoryPanel(
+                            currency = currency,
+                            historyState = historyByCurrency[currency] ?: HistoryUiState(isLoading = true),
+                            canRemove = canRemoveCurrency,
+                            onRetry = { onRetryHistory(currency) },
+                            onCalculateClick = { onOpenCalculator(currency) },
+                            onRemoveClick = { onRemoveCurrency(currency) },
                         )
                     }
-                    Text(
-                        text = CurrencyCalculator.formatUnitRate(unitRate),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    )
                 }
 
-                if (index < Currency.entries.lastIndex) {
+                if (index < currencies.lastIndex) {
                     HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant,
                         modifier = Modifier.padding(horizontal = 18.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddCurrencyBottomSheet(
+    selectedCurrencies: List<Currency>,
+    rates: ExchangeRates?,
+    onToggleCurrency: (Currency) -> Unit,
+    onResetDefaults: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var searchQuery by remember { mutableStateOf("") }
+
+    val filtered = remember(searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            Currency.entries
+        } else {
+            Currency.entries.filter { c ->
+                c.koreanName.contains(q, ignoreCase = true) ||
+                    c.code.contains(q, ignoreCase = true) ||
+                    c.unitName.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "국가 · 통화 추가",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "현재 ${selectedCurrencies.size}개 선택됨 (최대 ${Currency.entries.size}개)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                TextButton(onClick = onResetDefaults) {
+                    Text(text = "기본 4개국")
+                }
+            }
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                singleLine = true,
+                placeholder = { Text(text = "국가명, 통화 코드 검색 (예: 영국, CNY, 태국)") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "검색어 지우기",
+                            )
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+            ) {
+                items(filtered, key = { it.code }) { currency ->
+                    val isSelected = currency in selectedCurrencies
+                    val unitRate = rates?.let { CurrencyCalculator.krwPerDisplayUnit(currency, it) }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onToggleCurrency(currency) }
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(text = currency.flag, fontSize = 24.sp)
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = currency.koreanName,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    if (!currency.supportsHistory) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                        ) {
+                                            Text(
+                                                text = "그래프 미지원",
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontSize = 9.5.sp,
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                val rateText = if (unitRate != null && unitRate > 0.0) {
+                                    "${currency.code} · ${currency.baseUnitLabel} = ${CurrencyCalculator.formatUnitRate(unitRate)}"
+                                } else {
+                                    "${currency.code} · ${currency.baseUnitLabel}"
+                                }
+                                Text(
+                                    text = rateText,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isSelected) Icons.Rounded.Check else Icons.Rounded.Add,
+                                    contentDescription = if (isSelected) "선택됨" else "추가",
+                                    tint = if (isSelected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(text = "완료")
             }
         }
     }
